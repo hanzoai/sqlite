@@ -2,6 +2,8 @@
 
 # Hanzo SQLite
 
+[![Open in Hanzo](https://hanzo.app/badges/open-in-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/sqlite&ref=main&action=open) [![Edit with Hanzo](https://hanzo.app/badges/edit-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/sqlite&ref=main&action=edit) [![Deploy with Hanzo](https://hanzo.app/badges/deploy-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/hanzoai/sqlite&ref=main&action=deploy)
+
 Dual-backend SQLite driver for the Hanzo ecosystem. Registers the
 `database/sql` driver name **`sqlite`** under both build configurations and
 exposes the same API either way:
