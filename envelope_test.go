@@ -213,3 +213,140 @@ func assertCiphertextOnDisk(t *testing.T, path, marker string) {
 		t.Fatalf("CONFIDENTIALITY VIOLATION: %q is visible in the clear in %s", marker, path)
 	}
 }
+
+func TestScratchRequiredBytes(t *testing.T) {
+	const mib = 1 << 20
+	cases := []struct {
+		fileSize int64
+		want     uint64
+	}{
+		{0, 256 * mib},
+		{-1, 256 * mib},
+		{10 * mib, 256 * mib},
+		{64 * mib, 256 * mib},
+		{100 * mib, 364 * mib},
+		{200 * mib, 664 * mib},
+	}
+	for _, tc := range cases {
+		if got := scratchRequiredBytes(tc.fileSize); got != tc.want {
+			t.Fatalf("scratchRequiredBytes(%d) = %d, want %d", tc.fileSize, got, tc.want)
+		}
+	}
+}
+
+func TestScratchBaseFor_LowSpaceFallsBackToTempDir(t *testing.T) {
+	origRAM := isRAMBackedFn
+	origAvail := availableBytesFn
+	t.Cleanup(func() {
+		isRAMBackedFn = origRAM
+		availableBytesFn = origAvail
+	})
+
+	const mib = 1 << 20
+	t.Setenv(ramfsEnv, "")
+
+	// Default container /dev/shm (64 MiB) is below the 256 MiB floor -> os.TempDir().
+	isRAMBackedFn = func(dir string) bool { return dir == "/dev/shm" }
+	availableBytesFn = func(dir string) (uint64, error) {
+		if dir == "/dev/shm" {
+			return 64 * mib, nil
+		}
+		return 0, os.ErrNotExist
+	}
+	if got := scratchBaseFor(scratchRequiredBytes(0)); got != os.TempDir() {
+		t.Fatalf("64 MiB /dev/shm: got %q, want os.TempDir() %q", got, os.TempDir())
+	}
+
+	// 512 MiB /dev/shm satisfies small DBs, but a 200 MiB DB needs 664 MiB -> fallback.
+	availableBytesFn = func(dir string) (uint64, error) {
+		if dir == "/dev/shm" {
+			return 512 * mib, nil
+		}
+		return 0, os.ErrNotExist
+	}
+	if got := scratchBaseFor(scratchRequiredBytes(10 * mib)); got != "/dev/shm" {
+		t.Fatalf("512 MiB /dev/shm for 10 MiB DB: got %q, want /dev/shm", got)
+	}
+	if got := scratchBaseFor(scratchRequiredBytes(200 * mib)); got != os.TempDir() {
+		t.Fatalf("512 MiB /dev/shm for 200 MiB DB: got %q, want os.TempDir() %q", got, os.TempDir())
+	}
+
+	// Explicit HANZO_SQLITE_RAMFS_DIR with insufficient space falls through to /dev/shm
+	// when /dev/shm has room, and to os.TempDir() when neither does.
+	t.Setenv(ramfsEnv, "/mnt/tiny-ramfs")
+	isRAMBackedFn = func(dir string) bool { return dir == "/mnt/tiny-ramfs" || dir == "/dev/shm" }
+	availableBytesFn = func(dir string) (uint64, error) {
+		switch dir {
+		case "/mnt/tiny-ramfs":
+			return 32 * mib, nil
+		case "/dev/shm":
+			return 512 * mib, nil
+		default:
+			return 0, os.ErrNotExist
+		}
+	}
+	if got := scratchBaseFor(scratchRequiredBytes(0)); got != "/dev/shm" {
+		t.Fatalf("tiny ramfs with roomy /dev/shm: got %q, want /dev/shm", got)
+	}
+
+	// statfs failure fails safe to os.TempDir().
+	availableBytesFn = func(string) (uint64, error) { return 0, os.ErrPermission }
+	if got := scratchBaseFor(scratchRequiredBytes(0)); got != os.TempDir() {
+		t.Fatalf("statfs error: got %q, want os.TempDir() %q", got, os.TempDir())
+	}
+}
+
+func TestOpenEnvelope_CleansUpScratchOnError(t *testing.T) {
+	origRAM := isRAMBackedFn
+	origAvail := availableBytesFn
+	t.Cleanup(func() {
+		isRAMBackedFn = origRAM
+		availableBytesFn = origAvail
+	})
+
+	scratch := t.TempDir()
+	t.Setenv(ramfsEnv, scratch)
+	isRAMBackedFn = func(dir string) bool { return dir == scratch }
+	availableBytesFn = func(dir string) (uint64, error) { return 1 << 30, nil }
+
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	dbPath := filepath.Join(t.TempDir(), "enc.db")
+	db, err := openEnvelope(dbPath, key)
+	if err != nil {
+		t.Fatalf("seed openEnvelope: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE t(v TEXT); INSERT INTO t VALUES("ok")`); err != nil {
+		t.Fatalf("seed exec: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("seed close: %v", err)
+	}
+
+	// Wrong key must fail and remove its hanzo-sqlite-plain-* scratch directory.
+	wrong := make([]byte, 32)
+	copy(wrong, key)
+	wrong[0] ^= 0xff
+	if _, err := openEnvelope(dbPath, wrong); err == nil {
+		t.Fatal("openEnvelope with wrong key succeeded, want error")
+	}
+
+	// Truncated/corrupt file must fail and remove its scratch directory.
+	badPath := filepath.Join(t.TempDir(), "corrupt.db")
+	if err := os.WriteFile(badPath, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openEnvelope(badPath, key); err == nil {
+		t.Fatal("openEnvelope on truncated file succeeded, want error")
+	}
+
+	entries, err := os.ReadDir(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("leaked scratch directories after openEnvelope errors: %d remain", len(entries))
+	}
+}
