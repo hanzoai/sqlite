@@ -89,7 +89,11 @@ func openEnvelope(realPath string, key []byte) (*sql.DB, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("sqlite: envelope key must be 32 bytes, got %d", len(key))
 	}
-	tmpDir, err := os.MkdirTemp(scratchBase(), "hanzo-sqlite-plain-")
+	var existingSize int64
+	if fi, statErr := os.Stat(realPath); statErr == nil && fi.Size() > 0 {
+		existingSize = fi.Size()
+	}
+	tmpDir, err := os.MkdirTemp(scratchBaseFor(scratchRequiredBytes(existingSize)), "hanzo-sqlite-plain-")
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: envelope scratch dir: %w", err)
 	}
@@ -99,45 +103,46 @@ func openEnvelope(realPath string, key []byte) (*sql.DB, error) {
 		plainPath: filepath.Join(tmpDir, "db"),
 		key:       append([]byte(nil), key...),
 	}
+	// Guarantee any failed open path cleans up its scratch directory and zeroes
+	// key material so repeated errors never leak /dev/shm space.
+	ok := false
+	defer func() {
+		if !ok {
+			env.shred()
+		}
+	}()
 
-	if fi, statErr := os.Stat(realPath); statErr == nil && fi.Size() > 0 {
+	if existingSize > 0 {
 		// Existing encrypted database: refuse a hot sidecar, read the salt, decrypt.
 		if err := refuseHotSidecar(realPath); err != nil {
-			env.shred()
 			return nil, err
 		}
 		salt, err := readSalt(realPath)
 		if err != nil {
-			env.shred()
 			return nil, err
 		}
 		env.salt = salt
 		if err := decryptToPath(env.plainPath, realPath, key); err != nil {
-			env.shred()
 			return nil, err
 		}
 	} else {
 		// New database: a fresh random salt and the reserve-80 plaintext seed.
 		salt := make([]byte, sqlcipher.SaltSize)
 		if _, err := rand.Read(salt); err != nil {
-			env.shred()
 			return nil, fmt.Errorf("sqlite: envelope salt: %w", err)
 		}
 		env.salt = salt
 		seed, err := sqlcipher.EmptyPlaintext(sqlcipher.Params{})
 		if err != nil {
-			env.shred()
 			return nil, err
 		}
 		if err := os.WriteFile(env.plainPath, seed, 0o600); err != nil {
-			env.shred()
 			return nil, fmt.Errorf("sqlite: envelope seed: %w", err)
 		}
 	}
 
 	drv := backendDriver()
 	if drv == nil {
-		env.shred()
 		return nil, fmt.Errorf("sqlite: envelope: no %q driver registered", driverName)
 	}
 	db := sql.OpenDB(&envelopeConnector{env: env, drv: drv, dsn: plainDSN(env.plainPath)})
@@ -147,6 +152,7 @@ func openEnvelope(realPath string, key []byte) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	env.db = db
 	liveEnvelopes.Store(db, env)
+	ok = true
 	return db, nil
 }
 
@@ -411,12 +417,55 @@ func refuseHotSidecar(realPath string) error {
 // requires it sets SQLITE_REQUIRE_CODEC=1. This envelope is the pure-Go build's
 // road to encryption without a C toolchain, and its scratch stays in RAM when RAM
 // is there for free.
-func scratchBase() string {
-	if d := os.Getenv(ramfsEnv); d != "" && isRAMBacked(d) {
+const (
+	minScratchFreeBytes uint64 = 256 << 20 // 256 MiB floor for RAM-backed scratch
+	scratchHeadroom     uint64 = 64 << 20  // 64 MiB headroom over 3x file size
+)
+
+// Test seams for filesystem detection and free-space probing.
+var (
+	isRAMBackedFn    = isRAMBacked
+	availableBytesFn = availableBytes
+)
+
+// scratchRequiredBytes returns the minimum free space required on a RAM-backed
+// scratch filesystem for a database of fileSize bytes:
+// max(256 MiB, fileSize*3 + 64 MiB).
+func scratchRequiredBytes(fileSize int64) uint64 {
+	if fileSize <= 0 {
+		return minScratchFreeBytes
+	}
+	need := uint64(fileSize)*3 + scratchHeadroom
+	if need < minScratchFreeBytes {
+		return minScratchFreeBytes
+	}
+	return need
+}
+
+func hasScratchSpace(dir string, minBytes uint64) bool {
+	avail, err := availableBytesFn(dir)
+	if err != nil {
+		return false
+	}
+	return avail >= minBytes
+}
+
+// scratchBaseFor chooses a scratch directory with at least minBytes free on
+// RAM-backed storage, falling back cleanly to os.TempDir() when /dev/shm (such
+// as a default 64 MiB container tmpfs) does not have enough headroom.
+func scratchBaseFor(minBytes uint64) string {
+	if minBytes < minScratchFreeBytes {
+		minBytes = minScratchFreeBytes
+	}
+	if d := os.Getenv(ramfsEnv); d != "" && isRAMBackedFn(d) && hasScratchSpace(d, minBytes) {
 		return d
 	}
-	if isRAMBacked("/dev/shm") {
+	if isRAMBackedFn("/dev/shm") && hasScratchSpace("/dev/shm", minBytes) {
 		return "/dev/shm"
 	}
 	return os.TempDir()
+}
+
+func scratchBase() string {
+	return scratchBaseFor(minScratchFreeBytes)
 }

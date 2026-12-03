@@ -32,3 +32,16 @@ func isRAMBacked(dir string) bool {
 	}
 	return unix.ByteSliceToString(st.Fstypename[:]) == "tmpfs"
 }
+
+// availableBytes returns the number of free bytes available to unprivileged
+// processes on the filesystem containing dir.
+func availableBytes(dir string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	if st.Bsize <= 0 {
+		return 0, nil
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
