@@ -26,7 +26,7 @@
 //
 // The database/sql driver name "sqlite" is registered under both build tags
 // (hanzoai/csqlite on cgo, modernc.org/sqlite on pure-Go), so any code doing
-// `_ "github.com/hanzoai/sqlite"` + `sql.Open("sqlite", dsn)` compiles and runs on
+// `_ "hanzo.ai/sqlite"` + `sql.Open("sqlite", dsn)` compiles and runs on
 // both — one import, one driver name, one encryption format.
 //
 // OPT-OUT BUILD TAG `sqlite_purego`: forces the pure-Go (modernc) backend even when

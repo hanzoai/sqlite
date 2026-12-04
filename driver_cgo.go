@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	sqlite3 "github.com/hanzoai/csqlite"
+	sqlite3 "hanzo.ai/csqlite"
 )
 
 // init registers the "sqlite" database/sql driver name — the same name

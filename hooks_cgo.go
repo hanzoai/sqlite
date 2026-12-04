@@ -2,7 +2,7 @@
 
 package sqlite
 
-import sqlite3 "github.com/hanzoai/csqlite"
+import sqlite3 "hanzo.ai/csqlite"
 
 // CommitHookRegisterer adapts a raw csqlite driver connection (obtained from
 // (*sql.Conn).Raw) to HookRegisterer. csqlite's *SQLiteConn commit-hook type is

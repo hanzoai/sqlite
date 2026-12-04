@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hanzoai/sqlcipher"
+	"hanzo.ai/sqlcipher"
 )
 
 // A keyed store is SQLCipher 4, and OUR pure-Go reader is what proves it.

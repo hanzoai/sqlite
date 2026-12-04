@@ -5,7 +5,7 @@ package sqlite
 import (
 	"errors"
 
-	sqlite3 "github.com/hanzoai/csqlite"
+	sqlite3 "hanzo.ai/csqlite"
 )
 
 // Reference constraint codes and the error unwrap for the CGO/csqlite backend
