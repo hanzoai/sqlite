@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
-	_ "github.com/hanzoai/sqlite"
+	_ "hanzo.ai/sqlite"
 )
 
 // The two backends must answer the SAME SQL, with NO build tags.

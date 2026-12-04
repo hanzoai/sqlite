@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	_ "github.com/hanzoai/sqlite"
+	_ "hanzo.ai/sqlite"
 )
 
 // BOTH NAMES OPEN THIS DRIVER, ON EVERY BUILD.

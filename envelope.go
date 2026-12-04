@@ -54,7 +54,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/hanzoai/sqlcipher"
+	"hanzo.ai/sqlcipher"
 )
 
 // ramfsEnv optionally names a RAM-backed directory for the transient plaintext

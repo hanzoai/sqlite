@@ -1,11 +1,11 @@
-module github.com/hanzoai/sqlite
+module hanzo.ai/sqlite
 
 go 1.27.1
 
 require (
-	github.com/hanzoai/csqlite v0.1.2
-	github.com/hanzoai/sqlcipher v0.1.1
 	golang.org/x/sys v0.47.0
+	hanzo.ai/csqlite v0.1.4
+	hanzo.ai/sqlcipher v0.1.2
 	modernc.org/sqlite v1.51.0
 )
 

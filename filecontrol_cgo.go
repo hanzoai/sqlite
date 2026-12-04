@@ -5,7 +5,7 @@ package sqlite
 import (
 	"fmt"
 
-	sqlite3 "github.com/hanzoai/csqlite"
+	sqlite3 "hanzo.ai/csqlite"
 )
 
 // SetPersistWAL sets SQLite's SQLITE_FCNTL_PERSIST_WAL file control on rawConn —
